@@ -1,121 +1,106 @@
-# Facial Expression Recognition with a CNN: leak-free evaluation & real-time demo
+# Facial Expression Recognition: leak-free CNN + real-time webcam demo
 
 [![tests](https://github.com/SwAsTiK6937/Facial-Expression-Detection-using-CNN/actions/workflows/tests.yml/badge.svg)](https://github.com/SwAsTiK6937/Facial-Expression-Detection-using-CNN/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/Python-3.10–3.13-3776AB?logo=python&logoColor=white)
+![TensorFlow](https://img.shields.io/badge/TensorFlow-2.16+-FF6F00?logo=tensorflow&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-YuNet-5C3EE8?logo=opencv&logoColor=white)
 
-Real-time recognition of 7 facial expressions (angry, disgust, fear, happy, sad, surprise, neutral) from a webcam,
-using a CNN trained on FER2013 and OpenCV's YuNet face detector.
+> **The baseline claimed 81% accuracy, but 62% of its test images were copies of training images.
+> I found the leak, rebuilt the evaluation on clean splits, and shipped a real-time webcam demo that reports honest numbers.**
 
-## What I changed
+<!-- DEMO GIF: record with `python webcam_test.py --output demo.mp4`, convert with
+     ffmpeg -i demo.mp4 -vf "fps=12,scale=640:-1" -loop 0 docs/demo.gif
+     then replace the confusion-matrix image below with: ![Demo](docs/demo.gif) -->
+<p align="center"><img src="models/v1/confusion_matrix.png" width="640" alt="Normalised confusion matrix on the FER2013 PrivateTest set"></p>
 
-### 1. Found and fixed data leakage in the evaluation
-The baseline balanced the classes by **randomly duplicating images over the whole dataset and only then splitting it
-into train/test**. Copies of the same image therefore landed on both sides of the split.
-
-Re-creating that protocol on FER2013 shows that **about 62% of the "test" images have an exact copy in the
-training set**: 100% for *disgust* (547 images duplicated about 16×), 0% for *happy* (never duplicated).
-That explains the baseline's suspicious per-class results: *disgust*, the hardest FER2013 class,
-scored 0.99 precision / 1.00 recall, while *happy* had no copies and scored a more ordinary 0.80 recall.
-The reported **81.3% accuracy measures memorisation, not generalisation.**
-
-The fix (`train_fer_colab.ipynb`):
-- the official FER2013 splits: `Training` → train, `PublicTest` → validation, `PrivateTest` → test (used once)
-- exact-duplicate images shared between training and val/test removed from training
-- class imbalance handled with a **class-weighted loss on the training split** instead of duplicating images
-- data augmentation (flip, rotation, shift, zoom), early stopping, LR-on-plateau, best-checkpoint restore
-- accuracy, macro-F1, per-class report and a normalised confusion matrix on the untouched test set
-
-### 2. Fixed the real-time demo (`webcam_test.py`)
-| Problem in the original | Fix |
-|---|---|
-| Crashed on current TensorFlow: the Keras 2.12 JSON can't be loaded by Keras 3 | architecture defined in code (`fer_model.py`); loads the new `.keras` model or the old `fer.h5` |
-| `cv2.destroyAllWindows` without `()`, so it was never called | fixed, with cleanup in `finally` |
-| Face crop used `[y:y+w, x:x+h]` (width/height swapped) | `[y:y+h, x:x+w]` |
-| Infinite loop when no camera was available | clear error message; exits after repeated read failures |
-| `model.predict()` per face per frame (slow, log spam) | one batched direct call per frame |
-| Labels flicker frame-to-frame | per-face temporal smoothing (`--smooth`) |
-| Haar cascade misses tilted faces and fires on background clutter | **YuNet** CNN face detector (`face_detection_yunet_2023mar.onnx`, OpenCV Zoo); Haar kept as fallback (`--detector haar`) |
-| Non-square face boxes were squashed when resized to 48×48 | boxes made square around the face centre, clipped to the frame |
-| Files found only if run from the repo folder | paths resolved relative to the script |
-| — | confidence %, probability sidebar, FPS, pause/screenshot keys, `--video` / `--image` fallback modes, DirectShow backend on Windows |
-
-### 3. Documentation corrections
-The baseline README said the dense layer has 200 units (the code uses 250) and reported 81.39% (the notebook shows 81.31%).
-It also described putting BatchNorm *before* the activation as unusual. That is the placement proposed in the original
-BatchNorm paper (Ioffe & Szegedy, 2015), so it isn't presented as a contribution here.
-
-## Results
+## At a glance
 
 | | Baseline (original protocol) | This project |
 |---|---|---|
 | Test set | random 10% of oversampled data | official FER2013 PrivateTest (3,589 images) |
-| Train/test overlap | ~62% of test images seen in training | none |
+| Train/test overlap | **~62%** of test images seen in training | **none** |
 | Test accuracy | 81.3% (inflated) | **56.0%** (57.6% with class-prior correction) |
 | Macro-F1 | 0.81 (inflated) | **0.496** (0.520 with correction) |
 
-Measured with the baseline architecture (notebook v1, 80 epochs). Notebook v2 trains a VGG-style network with
-milder class weights and gradient clipping. Its numbers are written to `metrics.json` when you run it.
+For scale: human accuracy on FER2013 is reported at about 65 ± 5%, and the best published single models reach the mid-70s.
 
-Note: the original `fer.h5` scores 89% on PrivateTest, but only because it was trained on those images.
+## Key features
 
-For context, FER2013 human-level accuracy is reported at about 65 ± 5%, and the best published single models
-reach the mid-70s.
+- **Leak detection.** Exact-duplicate hashing shows which test images also appear in training. 100% of *disgust* test images were copies, which explains the baseline's 0.99 precision on the hardest class.
+- **Leak-free training.** Official splits (Training / PublicTest / PrivateTest), duplicates removed from training, class-weighted loss instead of oversampling, augmentation, early stopping.
+- **Real-time demo.** YuNet face detection (Haar cascade as fallback), batched inference, per-face temporal smoothing, a confidence sidebar and FPS. It also runs on `--video` or `--image` input when there's no webcam.
+- **Regression tests in CI.** `pytest` recreates the leak on synthetic data and checks that the leak-free split has zero overlap, on every push.
+- **One-click Windows setup.** `run_demo.bat` creates the environment and launches the demo.
 
-## How to run
+## Tech stack
 
-### Demo (Windows), easiest way
-Install **Python 3.12** from python.org (tick *Add python.exe to PATH*). TensorFlow has no Windows build for Python 3.14,
-so don't use the newest version. Then double-click **`run_demo.bat`**. The first run installs everything
-(about 5–10 min); later runs start straight away. Arguments pass through, e.g. `run_demo.bat --camera 1`.
+**Model:** TensorFlow / Keras CNN (FER2013, 48×48 grayscale, 7 classes) · **Vision:** OpenCV, YuNet ONNX face detector · **Evaluation:** scikit-learn, pandas · **Training:** Google Colab (T4 GPU) · **Testing:** pytest, GitHub Actions
 
-### Demo (Windows), manual
-```bat
-:: one-time setup: create the virtual environment OUTSIDE OneDrive so it doesn't sync thousands of files
-py -3.12 -m venv C:\venvs\fer
-C:\venvs\fer\Scripts\python.exe -m pip install --upgrade pip
-C:\venvs\fer\Scripts\python.exe -m pip install -r requirements.txt
+## Setup
 
-:: run (from this folder)
-C:\venvs\fer\Scripts\python.exe webcam_test.py
+**Requirements:** Python 3.10–3.13 (TensorFlow has no build for 3.14 yet) and a webcam (optional).
+
+```bash
+git clone https://github.com/SwAsTiK6937/Facial-Expression-Detection-using-CNN.git
+cd Facial-Expression-Detection-using-CNN
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python webcam_test.py                                  # q / Esc quit · p pause · s screenshot
 ```
-Options: `--camera 1` (other camera), `--video clip.mp4` or `--image face.jpg` (no webcam needed),
-`--output out.mp4` (record), `--smooth 0` (no smoothing), `--model path`.
-Keys: **q**/Esc quit · **p** pause · **s** screenshot.
 
-The demo uses `models/v1/fer_model.keras` (retrained, leak-free) if present, otherwise the baseline `models/baseline/fer.h5`.
+**Windows shortcut:** double-click `run_demo.bat`. The first run installs everything (about 5–10 minutes).
 
-### Training (Google Colab, about 15–25 min on a T4 GPU)
-1. Get `fer2013.csv` (Kaggle FER2013 challenge CSV) into Google Drive.
-2. Open `notebooks/train_fer_colab.ipynb` in Colab → *Runtime → Change runtime type → T4 GPU*.
-3. Set `CSV_PATH` in section 2, then *Runtime → Run all*.
-4. Download `fer_model.keras` (and `metrics.json`, the plots) and put them in `models/v1/` (or a new `models/v2/`, then update the paths in `fer_model.py`).
+**Useful flags:** `--camera 1` · `--video clip.mp4` · `--image face.jpg` · `--output out.mp4` · `--detector haar` · `--smooth 0`
+
+**Evaluate:** `python evaluate.py --csv data/fer2013/fer2013.csv` writes a report, metrics JSON and confusion matrix to `results/evaluation/`.
+
+**Retrain (Colab, about 15–25 minutes):** open `notebooks/train_fer_colab.ipynb` with a T4 GPU, set `CSV_PATH` to your `fer2013.csv`, then run all cells. Put the `fer_model.keras` it produces in `models/v1/`.
+
+**Tests:** `pip install pytest && pytest -q`
+
+## Roadmap
+
+- [ ] Record the demo GIF and add it above
+- [ ] Publish PrivateTest results for the VGG-style `improved` network (notebook section 6)
+- [ ] Catch *near*-duplicates (perceptual hashing), not just exact copies
+- [ ] Cross-dataset check on RAF-DB to measure generalisation beyond FER2013
+- [ ] Export to ONNX / TFLite and host a browser demo (Hugging Face Space)
+
+<details>
+<summary><b>What I changed from the baseline (full details)</b></summary>
+
+### Evaluation
+The baseline duplicated minority-class images across the *whole* dataset and only then split it into train and test, so copies landed on both sides. Recreating that protocol shows about 62% of test rows have an exact copy in training: 100% for *disgust* (547 images duplicated about 16×) and 0% for *happy* (never duplicated). The reported 81.3% measures memorisation. The original `fer.h5` even scores 89% on PrivateTest, because it was trained on those images.
+
+### Demo fixes (`webcam_test.py`)
+| Problem in the original | Fix |
+|---|---|
+| Keras 2.12 JSON can't be loaded by Keras 3 | architecture defined in code (`fer_model.py`) |
+| `cv2.destroyAllWindows` missing `()` | fixed, with cleanup in `finally` |
+| Face crop had width and height swapped | `[y:y+h, x:x+w]` |
+| Infinite loop with no camera | clear error, exits after repeated read failures |
+| `model.predict()` per face per frame | one batched call per frame |
+| Labels flicker | per-face temporal smoothing |
+| Haar misses tilted faces | YuNet CNN detector, Haar as fallback |
+| Non-square boxes squashed to 48×48 | square boxes around the face centre |
+
+### Documentation corrections
+The baseline README said the dense layer had 200 units (the code uses 250) and reported 81.39% (the notebook shows 81.31%).
+
+</details>
 
 ## Project structure
 ```
-├── webcam_test.py          real-time demo (rewritten)
-├── fer_model.py            model definition + version-independent loading (new)
-├── evaluate.py             full evaluation metrics (new)
-├── run_demo.bat            one-click Windows setup + launch
-├── requirements.txt
-├── models/
-│   ├── v1/                 retrained leak-free model: fer_model.keras, fer.weights.h5,
-│   │                       metrics.json, training_curves.png, confusion_matrix.png
-│   ├── baseline/           fer.h5 (leaky protocol, fallback only) + Keras 2 model JSON (no longer needed)
-│   └── detectors/          YuNet face detector (OpenCV Zoo, MIT licence) + Haar cascade (fallback)
-├── notebooks/
-│   ├── train_fer_colab.ipynb                         leak-free training & evaluation (new)
-│   └── Real-Time Facial Expression ... CNN.ipynb     baseline notebook, unchanged
-├── data/fer2013/           FER2013 dataset (not in git)
-├── results/evaluation/     output of evaluate.py
-└── docs/                   project overview (Proj_Ovie.md) + presentation
+├── webcam_test.py      real-time demo
+├── fer_model.py        model definition + version-independent loading
+├── evaluate.py         full evaluation report
+├── data_checks.py      leakage checks + leak-free split
+├── tests/              pytest suite (runs in CI)
+├── models/v1/          leak-free model, metrics, plots
+├── models/baseline/    original fer.h5 (leaky, fallback only)
+├── models/detectors/   YuNet (OpenCV Zoo, MIT) + Haar cascade
+├── notebooks/          Colab training notebook + original baseline notebook
+└── run_demo.bat        one-click Windows launcher
 ```
 
-## Tests
-
-`pytest` runs on every push (GitHub Actions). `tests/test_data_checks.py` re-creates the leak on synthetic
-data: oversampling before the split puts copies of over 90% of minority-class test images into training,
-while `data_checks.leak_free_split` (split first, oversample the training part only) leaves zero overlap.
-`tests/test_model_utils.py` checks the model's output shape and the class-prior correction.
-
-```bash
-pip install pytest && pytest -q
-```
+*Built on [shivamsingh96/Facial-Expression-Detection-using-CNN](https://github.com/shivamsingh96/Facial-Expression-Detection-using-CNN). The evaluation, demo and tests are my rework.*
