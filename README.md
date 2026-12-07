@@ -1,5 +1,7 @@
 # Facial Expression Recognition with a CNN: leak-free evaluation & real-time demo
 
+[![tests](https://github.com/SwAsTiK6937/Facial-Expression-Detection-using-CNN/actions/workflows/tests.yml/badge.svg)](https://github.com/SwAsTiK6937/Facial-Expression-Detection-using-CNN/actions/workflows/tests.yml)
+
 Real-time recognition of 7 facial expressions (angry, disgust, fear, happy, sad, surprise, neutral) from a webcam,
 using a CNN trained on FER2013 and OpenCV's YuNet face detector.
 
@@ -105,4 +107,15 @@ The demo uses `models/v1/fer_model.keras` (retrained, leak-free) if present, oth
 ├── data/fer2013/           FER2013 dataset (not in git)
 ├── results/evaluation/     output of evaluate.py
 └── docs/                   project overview (Proj_Ovie.md) + presentation
+```
+
+## Tests
+
+`pytest` runs on every push (GitHub Actions). `tests/test_data_checks.py` re-creates the leak on synthetic
+data: oversampling before the split puts copies of over 90% of minority-class test images into training,
+while `data_checks.leak_free_split` (split first, oversample the training part only) leaves zero overlap.
+`tests/test_model_utils.py` checks the model's output shape and the class-prior correction.
+
+```bash
+pip install pytest && pytest -q
 ```
